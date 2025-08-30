@@ -1,0 +1,381 @@
+import pygame
+from pygame.locals import *
+from OpenGL.GL import *
+from OpenGL.GLU import *
+import sys
+import random
+
+try:
+    # Inicializa PyGame e OpenGL
+    pygame.init()
+    LARGURA, ALTURA = 1200, 900
+    pygame.display.set_mode((LARGURA, ALTURA), DOUBLEBUF | OPENGL)
+    pygame.display.set_caption("Centro de Distribuição 3D - Sistema de Colisão")
+
+    # Configura OpenGL
+    gluPerspective(45, (LARGURA / ALTURA), 0.1, 100.0)
+    
+    # Variáveis de câmera
+    camera_distancia = 25.0
+    camera_altura = -2.0
+    rotacao_x, rotacao_y = -25, 0
+
+    # Variáveis de posição e rotação da caixa
+    posicao_x, posicao_y, posicao_z = 0, 2.5, 0
+    velocidade_movimento = 0.4
+    velocidade_rotacao = 2
+
+    # Sistema de 8 prateleiras com espaçamento adequado
+    LARGURA_CORREDOR = 2.0
+    ESPACAMENTO_PRATELEIRAS = 3.0
+    LARGURA_PRATELEIRA = 1.5
+    COMPRIMENTO_PRATELEIRA = 10.0
+
+    # Lista de posições com endereçamento
+    posicoes_prateleiras = []
+    
+    # Prateleiras do lado esquerdo (A, B, C, D)
+    letras_esquerda = ['A', 'B', 'C', 'D']
+    for i, letra in enumerate(letras_esquerda):
+        pos_x = -LARGURA_CORREDOR/2 - LARGURA_PRATELEIRA/2 - (i * ESPACAMENTO_PRATELEIRAS)
+        for modulo in range(1, 7):
+            for nivel in range(1, 4):
+                pos_z = (modulo - 3.5) * 2.0
+                pos_y = nivel * 2.0  # Altura da prateleira
+                endereco = f"RUA {letra}{modulo:02d}"
+                posicoes_prateleiras.append((pos_x, pos_y, pos_z, endereco, nivel))
+
+    # Prateleiras do lado direito (E, F, G, H)
+    letras_direita = ['E', 'F', 'G', 'H']
+    for i, letra in enumerate(letras_direita):
+        pos_x = LARGURA_CORREDOR/2 + LARGURA_PRATELEIRA/2 + (i * ESPACAMENTO_PRATELEIRAS)
+        for modulo in range(1, 7):
+            for nivel in range(1, 4):
+                pos_z = (modulo - 3.5) * 2.0
+                pos_y = nivel * 2.0  # Altura da prateleira
+                endereco = f"RUA {letra}{modulo:02d}"
+                posicoes_prateleiras.append((pos_x, pos_y, pos_z, endereco, nivel))
+
+    caixas_guardadas = []
+
+    # Definição de uma caixa de papelão
+    faces_caixa = [
+        [(-0.4, -0.4, -0.4), (0.4, -0.4, -0.4), (0.4, 0.4, -0.4), (-0.4, 0.4, -0.4)],
+        [(-0.4, -0.4, 0.4), (0.4, -0.4, 0.4), (0.4, 0.4, 0.4), (-0.4, 0.4, 0.4)],
+        [(-0.4, -0.4, -0.4), (-0.4, 0.4, -0.4), (-0.4, 0.4, 0.4), (-0.4, -0.4, 0.4)],
+        [(0.4, -0.4, -0.4), (0.4, 0.4, -0.4), (0.4, 0.4, 0.4), (0.4, -0.4, 0.4)],
+        [(-0.4, 0.4, -0.4), (0.4, 0.4, -0.4), (0.4, 0.4, 0.4), (-0.4, 0.4, 0.4)],
+        [(-0.4, -0.4, -0.4), (0.4, -0.4, -0.4), (0.4, -0.4, 0.4), (-0.4, -0.4, 0.4)]
+    ]
+
+    CORES_PRODUTOS = [
+        (1.0, 0.0, 0.0),    # Vermelho vivo
+        (0.0, 0.0, 1.0),    # Azul sólido
+        (0.0, 1.0, 0.0),    # Verde forte
+        (1.0, 1.0, 0.0),    # Amarelo brilhante
+        (1.0, 0.0, 1.0),    # Magenta
+        (0.0, 1.0, 1.0),    # Ciano
+        (1.0, 0.5, 0.0),    # Laranja
+        (0.5, 0.5, 0.5)     # Cinza
+    ]
+
+    # Cores sólidas e vibrantes para as prateleiras
+    CORES_PRATELEIRAS_ESQUERDA = [
+        (0.8, 0.2, 0.2),    # Vermelho escuro
+        (0.2, 0.6, 0.2),    # Verde escuro
+        (0.2, 0.2, 0.8),    # Azul escuro
+        (0.8, 0.8, 0.2)     # Amarelo escuro
+    ]
+
+    CORES_PRATELEIRAS_DIREITA = [
+        (0.6, 0.2, 0.6),    # Roxo
+        (0.2, 0.6, 0.6),    # Verde-azulado
+        (0.8, 0.4, 0.0),    # Laranja queimado
+        (0.4, 0.4, 0.4)     # Cinza escuro
+    ]
+
+    def verificar_colisao_prateleira(x, y, z):
+        """Verifica se a posição colide com alguma prateleira"""
+        for pos_x, pos_y, pos_z, _, _ in posicoes_prateleiras:
+            # Verifica colisão com a estrutura da prateleira
+            if (abs(x - pos_x) < LARGURA_PRATELEIRA/2 + 0.4 and
+                abs(z - pos_z) < COMPRIMENTO_PRATELEIRA/2 + 0.4 and
+                y < pos_y + 2.0 and y > pos_y - 0.5):
+                return True
+        return False
+
+    def verificar_colisao_caixas(x, y, z):
+        """Verifica colisão com outras caixas"""
+        for caixa in caixas_guardadas:
+            if (abs(x - caixa[0]) < 0.8 and
+                abs(y - caixa[1]) < 0.8 and
+                abs(z - caixa[2]) < 0.8):
+                return True
+        return False
+
+    def encontrar_posicao_valida(x, y, z):
+        """Encontra a posição válida mais próxima"""
+        # Primeiro tenta colocar no chão
+        if not verificar_colisao_prateleira(x, 0.5, z) and not verificar_colisao_caixas(x, 0.5, z):
+            return x, 0.5, z
+        
+        # Se não, procura posição válida próxima
+        for offset in [0, 0.5, 1.0, 1.5, 2.0]:
+            for dx in [-offset, 0, offset]:
+                for dz in [-offset, 0, offset]:
+                    nova_x, nova_z = x + dx, z + dz
+                    if not verificar_colisao_prateleira(nova_x, 0.5, nova_z) and not verificar_colisao_caixas(nova_x, 0.5, nova_z):
+                        return nova_x, 0.5, nova_z
+        
+        return None  # Nenhuma posição válida encontrada
+
+    def desenhar_caixa(x, y, z, cor):
+        glPushMatrix()
+        glTranslatef(x, y, z)
+        
+        glColor3f(cor[0], cor[1], cor[2])
+        glBegin(GL_QUADS)
+        for face in faces_caixa:
+            for vertice in face:
+                glVertex3f(vertice[0], vertice[1], vertice[2])
+        glEnd()
+        
+        glColor3f(cor[0]*0.5, cor[1]*0.5, cor[2]*0.5)
+        glBegin(GL_LINES)
+        for face in faces_caixa:
+            for j in range(4):
+                glVertex3f(face[j][0], face[j][1], face[j][2])
+                glVertex3f(face[(j+1)%4][0], face[(j+1)%4][1], face[(j+1)%4][2])
+        glEnd()
+        
+        glPopMatrix()
+
+    def desenhar_cubo(x, y, z, largura, altura, profundidade, cor):
+        glPushMatrix()
+        glTranslatef(x, y, z)
+        glScalef(largura, altura, profundidade)
+        glColor3f(cor[0], cor[1], cor[2])
+        
+        glBegin(GL_QUADS)
+        glVertex3f(-0.5, -0.5, 0.5); glVertex3f(0.5, -0.5, 0.5); glVertex3f(0.5, 0.5, 0.5); glVertex3f(-0.5, 0.5, 0.5)
+        glVertex3f(-0.5, -0.5, -0.5); glVertex3f(-0.5, 0.5, -0.5); glVertex3f(0.5, 0.5, -0.5); glVertex3f(0.5, -0.5, -0.5)
+        glVertex3f(-0.5, -0.5, -0.5); glVertex3f(-0.5, -0.5, 0.5); glVertex3f(-0.5, 0.5, 0.5); glVertex3f(-0.5, 0.5, -0.5)
+        glVertex3f(0.5, -0.5, -0.5); glVertex3f(0.5, 0.5, -0.5); glVertex3f(0.5, 0.5, 0.5); glVertex3f(0.5, -0.5, 0.5)
+        glVertex3f(-0.5, 0.5, -0.5); glVertex3f(-0.5, 0.5, 0.5); glVertex3f(0.5, 0.5, 0.5); glVertex3f(0.5, 0.5, -0.5)
+        glVertex3f(-0.5, -0.5, -0.5); glVertex3f(0.5, -0.5, -0.5); glVertex3f(0.5, -0.5, 0.5); glVertex3f(-0.5, -0.5, 0.5)
+        glEnd()
+        
+        glPopMatrix()
+
+    def desenhar_prateleira_individual(pos_x, comprimento, cor_estrutura, cor_prateleira):
+        # Base principal
+        desenhar_cubo(pos_x, 0.5, 0, LARGURA_PRATELEIRA, 1.0, comprimento, (
+            cor_estrutura[0] * 0.8, 
+            cor_estrutura[1] * 0.8, 
+            cor_estrutura[2] * 0.8
+        ))
+        
+        # Colunas de suporte
+        for z in [-comprimento/2 + 1, 0, comprimento/2 - 1]:
+            desenhar_cubo(pos_x - LARGURA_PRATELEIRA/2 + 0.1, 2.5, z, 0.15, 4.0, 0.15, cor_estrutura)
+            desenhar_cubo(pos_x + LARGURA_PRATELEIRA/2 - 0.1, 2.5, z, 0.15, 4.0, 0.15, cor_estrutura)
+        
+        # Níveis de prateleiras
+        for nivel in range(1, 4):
+            altura = nivel * 2.0
+            desenhar_cubo(pos_x, altura, 0, LARGURA_PRATELEIRA - 0.3, 0.1, comprimento - 0.5, cor_prateleira)
+
+    def desenhar_armazem_completo():
+        # Desenha o chão
+        glColor3f(0.4, 0.4, 0.4)
+        glBegin(GL_QUADS)
+        glVertex3f(-20, 0, -8)
+        glVertex3f(20, 0, -8)
+        glVertex3f(20, 0, 8)
+        glVertex3f(-20, 0, 8)
+        glEnd()
+        
+        # Corredor central
+        glColor3f(0.3, 0.3, 0.3)
+        glBegin(GL_QUADS)
+        glVertex3f(-LARGURA_CORREDOR/2, 0.01, -8)
+        glVertex3f(LARGURA_CORREDOR/2, 0.01, -8)
+        glVertex3f(LARGURA_CORREDOR/2, 0.01, 8)
+        glVertex3f(-LARGURA_CORREDOR/2, 0.01, 8)
+        glEnd()
+        
+        # Marcações do corredor
+        glColor3f(1.0, 1.0, 0.0)
+        glLineWidth(3.0)
+        glBegin(GL_LINES)
+        for z in range(-7, 8, 2):
+            glVertex3f(-0.4, 0.02, z)
+            glVertex3f(0.4, 0.02, z)
+        glEnd()
+        glLineWidth(1.0)
+
+        # Desenha 8 prateleiras
+        comprimento = COMPRIMENTO_PRATELEIRA
+        
+        # Lado esquerdo (A, B, C, D)
+        for i in range(4):
+            pos_x = -LARGURA_CORREDOR/2 - LARGURA_PRATELEIRA/2 - (i * ESPACAMENTO_PRATELEIRAS)
+            cor_estrutura = CORES_PRATELEIRAS_ESQUERDA[i]
+            cor_prateleira = (
+                min(1.0, cor_estrutura[0] * 1.2),
+                min(1.0, cor_estrutura[1] * 1.2),
+                min(1.0, cor_estrutura[2] * 1.2)
+            )
+            desenhar_prateleira_individual(pos_x, comprimento, cor_estrutura, cor_prateleira)
+        
+        # Lado direito (E, F, G, H)
+        for i in range(4):
+            pos_x = LARGURA_CORREDOR/2 + LARGURA_PRATELEIRA/2 + (i * ESPACAMENTO_PRATELEIRAS)
+            cor_estrutura = CORES_PRATELEIRAS_DIREITA[i]
+            cor_prateleira = (
+                min(1.0, cor_estrutura[0] * 1.2),
+                min(1.0, cor_estrutura[1] * 1.2),
+                min(1.0, cor_estrutura[2] * 1.2)
+            )
+            desenhar_prateleira_individual(pos_x, comprimento, cor_estrutura, cor_prateleira)
+
+    def encontrar_prateleira_proxima(x, z):
+        """Encontra a prateleira mais próxima horizontalmente"""
+        prateleira_mais_proxima = None
+        distancia_minima = float('inf')
+        
+        for pos_x, pos_y, pos_z, endereco, nivel in posicoes_prateleiras:
+            dx = x - pos_x
+            dz = z - pos_z
+            distancia = (dx**2 + dz**2)**0.5
+            
+            if distancia < 2.0 and distancia < distancia_minima:
+                distancia_minima = distancia
+                prateleira_mais_proxima = (pos_x, pos_y, pos_z, endereco, nivel)
+        
+        return prateleira_mais_proxima
+
+    def colocar_caixa():
+        """Coloca a caixa de forma inteligente com colisão"""
+        # Verifica se está sobre uma prateleira
+        prateleira = encontrar_prateleira_proxima(posicao_x, posicao_z)
+        
+        if prateleira:
+            pos_x, pos_y, pos_z, endereco, nivel = prateleira
+            altura_correta = pos_y + 0.4  # Centro da caixa em cima da prateleira
+            
+            # Verifica se a posição está livre
+            if not verificar_colisao_caixas(pos_x, altura_correta, pos_z):
+                return (pos_x, altura_correta, pos_z), endereco
+        
+        # Se não está sobre prateleira ou posição ocupada, coloca no chão
+        posicao_valida = encontrar_posicao_valida(posicao_x, posicao_y, posicao_z)
+        if posicao_valida:
+            return posicao_valida, "CHÃO"
+        
+        return None, None
+
+    def gerar_cor_aleatoria():
+        return random.choice(CORES_PRODUTOS)
+
+    # Habilita depth testing
+    glEnable(GL_DEPTH_TEST)
+
+    # Loop principal
+    executando = True
+    clock = pygame.time.Clock()
+
+    while executando:
+        for evento in pygame.event.get():
+            if evento.type == pygame.QUIT:
+                executando = False
+            if evento.type == pygame.KEYDOWN:
+                if evento.key == pygame.K_ESCAPE:
+                    executando = False
+                if evento.key == pygame.K_SPACE:
+                    posicao_alvo, endereco = colocar_caixa()
+                    
+                    if posicao_alvo:
+                        cor = gerar_cor_aleatoria()
+                        caixas_guardadas.append((posicao_alvo[0], posicao_alvo[1], posicao_alvo[2], cor, endereco))
+                        
+                        if endereco == "CHÃO":
+                            print(f"✓ Caixa colocada no chão")
+                        else:
+                            nivel = int((posicao_alvo[1] - 0.4) / 2.0)
+                            print(f"✓ Caixa colocada em: {endereco} (Nível {nivel})")
+                        
+                        print(f"Posição: X={posicao_alvo[0]:.1f}, Y={posicao_alvo[1]:.1f}, Z={posicao_alvo[2]:.1f}")
+                    else:
+                        print("✗ Nenhuma posição válida disponível")
+                
+                if evento.key == pygame.K_c:
+                    caixas_guardadas = []
+                    print("✓ Prateleiras limpas")
+                
+                if evento.key == pygame.K_p:
+                    print("\n=== INVENTÁRIO ===")
+                    for i, caixa in enumerate(caixas_guardadas):
+                        if caixa[4] == "CHÃO":
+                            print(f"{i+1:2d}: {caixa[4]} (Y={caixa[1]:.1f})")
+                        else:
+                            nivel = int((caixa[1] - 0.4) / 2.0)
+                            print(f"{i+1:2d}: {caixa[4]} (Nível {nivel})")
+                    print(f"Total: {len(caixas_guardadas)} caixas")
+
+        # Controles de movimento com verificação de colisão
+        teclas = pygame.key.get_pressed()
+        
+        nova_x, nova_y, nova_z = posicao_x, posicao_y, posicao_z
+        
+        if teclas[pygame.K_w]: nova_z -= velocidade_movimento
+        if teclas[pygame.K_s]: nova_z += velocidade_movimento
+        if teclas[pygame.K_a]: nova_x -= velocidade_movimento
+        if teclas[pygame.K_d]: nova_x += velocidade_movimento
+        if teclas[pygame.K_q]: nova_y += velocidade_movimento
+        if teclas[pygame.K_e]: nova_y = max(0.5, nova_y - velocidade_movimento)
+        
+        # Verifica colisão antes de mover
+        if not verificar_colisao_prateleira(nova_x, nova_y, nova_z) and not verificar_colisao_caixas(nova_x, nova_y, nova_z):
+            posicao_x, posicao_y, posicao_z = nova_x, nova_y, nova_z
+        
+        if teclas[pygame.K_LEFT]: rotacao_y -= velocidade_rotacao
+        if teclas[pygame.K_RIGHT]: rotacao_y += velocidade_rotacao
+        if teclas[pygame.K_UP]: rotacao_x -= velocidade_rotacao
+        if teclas[pygame.K_DOWN]: rotacao_x += velocidade_rotacao
+        
+        if teclas[pygame.K_z]: camera_distancia = max(5.0, camera_distancia - 0.5)
+        if teclas[pygame.K_x]: camera_distancia = min(50.0, camera_distancia + 0.5)
+        
+        if teclas[pygame.K_r]: 
+            posicao_x, posicao_y, posicao_z = 0, 2.5, 0
+            print("↺ Posição da caixa resetada")
+
+        # Renderiza cena 3D
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+        glLoadIdentity()
+        gluPerspective(45, (LARGURA / ALTURA), 0.1, 100.0)
+        glTranslatef(0.0, camera_altura, -camera_distancia)
+        glRotatef(rotacao_x, 1, 0, 0)
+        glRotatef(rotacao_y, 0, 1, 0)
+        
+        desenhar_armazem_completo()
+        
+        # Desenha caixas armazenadas
+        for caixa in caixas_guardadas:
+            desenhar_caixa(caixa[0], caixa[1], caixa[2], caixa[3])
+        
+        # Desenha caixa sendo movida (vermelha)
+        desenhar_caixa(posicao_x, posicao_y, posicao_z, (1.0, 0.0, 0.0))
+        
+        pygame.display.flip()
+        clock.tick(60)
+
+except Exception as e:
+    print(f"Erro: {e}")
+    import traceback
+    traceback.print_exc()
+
+finally:
+    pygame.quit()
+    sys.exit()
